@@ -41,9 +41,8 @@ export function autocomp(el, options = {}) {
 		}
 
 		const newVal = el.value;
-		if (newVal && newVal === val && box) return;
+		if (newVal === val && box) return;
 		val = newVal;
-		if (!val) return destroy();
 		// Keep the current list visible while the next query is pending.
 		clearTimeout(req);
 		version++;
