@@ -1,6 +1,6 @@
 # autocomp.js
 
-A super tiny Javascript autocomplete / autosuggestion library. Zero dependencies and ~800 bytes minified + gzipped.
+A super tiny Javascript autocomplete / autosuggestion library. Zero dependencies and ~1300 bytes minified + gzipped. Uses the native [Popover API](https://developer.mozilla.org/en-US/docs/Web/API/Popover_API).
 
 [**View demo**](https://knadh.github.io/autocomp.js)
 
@@ -15,7 +15,7 @@ npm install @knadh/autocomp
 ```
 
 ```javascript
-import { autocomp } from @knadh/autocomp;
+import { autocomp } from "@knadh/autocomp";
 
 autocomp(document.querySelector("#q"), {
 	onQuery: async (val) => {
@@ -34,5 +34,3 @@ Check the [demo source](https://github.com/knadh/autocomp.js/blob/master/index.h
 
 ### ES6 module
 Check the [demo source](https://github.com/knadh/autocomp.js/blob/master/index.html) to use the lib in `<script>` directly on an HTML page.
-
-Licensed under the MIT License.

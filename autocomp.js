@@ -1,182 +1,141 @@
 let nextId = 0;
 
+function element(properties) {
+	return Object.assign(document.createElement("div"), properties);
+}
+
+function highlight(div, selected) {
+	if (!div) return;
+	div.classList.toggle("autocomp-sel", selected);
+	div.ariaSelected = selected;
+}
+
 export function autocomp(el, options = {}) {
-	const opt = {
-		onQuery: null, onNavigate: null, onSelect: null, onRender: null, debounce: 100, autoSelect: true, ...options
-	};
-
+	const opt = { debounce: 100, autoSelect: true, ...options };
 	const id = `autocomp-${++nextId}`;
-	let box, cur = opt.autoSelect ? 0 : -1, items = [], val, req, version = 0;
+	let box, cur, items = [], val, req, version = 0;
 
-	// Disable browser's default autocomplete behaviour on the input.
-	el.autocomplete = "off";
-	[["role", "combobox"], ["aria-autocomplete", "list"], ["aria-haspopup", "listbox"], ["aria-expanded", "false"]].forEach(([name, value]) => el.setAttribute(name, value));
-
-	// Attach all the events required for the interactions in one go.
-	["input", "keydown", "blur"].forEach(k => el.addEventListener(k, handleEvent));
+	// Disable browser autocomplete and expose the input as a combobox.
+	Object.assign(el, { autocomplete: "off", role: "combobox", ariaAutoComplete: "list", ariaHasPopup: "listbox", ariaExpanded: false });
+	["input", "keydown", "blur", "compositionstart", "compositionend"].forEach(k => el.addEventListener(k, handleEvent));
 
 	function handleEvent(e) {
-		if (e.type === "keydown" && !handleKeydown(e)) {
-			return;
+		if (e.isComposing || e.keyCode === 229) return;
+		if (e.type === "blur" || e.type === "compositionstart") return destroy();
+
+		if (e.type === "keydown") {
+			if (e.key === "Escape") {
+				if (box) e.preventDefault();
+				return destroy();
+			}
+			if (e.key === "Enter" || e.key === "Tab") {
+				if (box) {
+					if (e.key === "Enter" && cur >= 0) e.preventDefault();
+					select(cur);
+				}
+				return;
+			}
+			if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+			e.preventDefault();
+			if (box) return navigate(e.key === "ArrowUp" ? -1 : 1);
 		}
 
-		if (e.type === "blur") {
-			return destroy();
-		}
-
-		const newVal = e.target.value;
-		if (!newVal) {
-			destroy();
-			val = null;
-			return;
-		}
-
-		if (newVal === val && box) {
-			return;
-		}
+		const newVal = el.value;
+		if (newVal && newVal === val && box) return;
 		val = newVal;
-		version++;
-
-		// Clear (debounce) any existing pending requests and queue
-		// the next search request.
+		if (!val) return destroy();
+		// Keep the current list visible while the next query is pending.
 		clearTimeout(req);
+		version++;
 		req = setTimeout(query, opt.debounce);
 	}
 
-	function handleKeydown(e) {
-		// Escape early.
-		if (e.keyCode === 27) {
-			destroy();
-			return;
-		}
-
-		if (!box) {
-			return e.keyCode === 38 || e.keyCode === 40
-		}
-
-		switch (e.keyCode) {
-			case 38: return navigate(-1, e); // Up arrow.
-			case 40: return navigate(1, e); // Down arrow
-			case 9: // Tab
-			case 13: // Enter
-				if (e.keyCode === 13 && cur >= 0 && cur < items.length) {
-					e.preventDefault();
-				}
-				select(cur);
-				destroy();
-				return;
-		}
-	}
-
 	async function query() {
-		if (!val) {
-			return;
-		}
-
 		const curVer = version;
 		const results = await opt.onQuery(val);
 		// Ignore responses for an older/slower query or a dismissed dropdown.
-		if (curVer !== version) {
-			return;
-		}
-
+		if (curVer !== version) return;
+		if (!results.length) return destroy();
 		items = results;
-		if (!items.length) {
-			return destroy();
-		}
+		if (!box || cur >= items.length) cur = opt.autoSelect ? 0 : -1;
 
 		if (!box) {
-			createBox();
-		}
+			box = element({ id, className: "autocomp", role: "listbox", ariaLabel: "Suggestions", popover: "auto",
+				style: "position:fixed;inset:auto;margin:0;padding:0;box-sizing:border-box;overflow:auto" });
+			el.after(box);
 
-		renderResults();
-	}
-
-	function createBox() {
-		box = document.createElement("div");
-		box.id = id;
-		box.setAttribute("role", "listbox");
-		Object.assign(box.style, {
-			width: window.getComputedStyle(el).width,
-			position: "absolute",
-			left: `${el.offsetLeft}px`,
-			top: `${el.offsetTop + el.offsetHeight}px`
-		});
-
-		box.classList.add("autocomp");
-		el.parentNode.insertBefore(box, el.nextSibling);
-		[["aria-controls", id], ["aria-expanded", "true"]].forEach(([name, value]) => el.setAttribute(name, value));
-	}
-
-	function renderResults() {
-		el.removeAttribute("aria-activedescendant");
-		if (cur >= items.length) {
-			cur = opt.autoSelect ? 0 : -1;
-		}
-
-		box.innerHTML = "";
-		items.forEach((item, idx) => {
-			const div = document.createElement("div");
-			div.classList.add("autocomp-item");
-			div.id = `${id}-${idx}`;
-			[["role", "option"], ["aria-selected", idx === cur ? "true" : "false"]].forEach(([name, value]) => div.setAttribute(name, value));
-
-			// If there's a custom renderer callback, use it, else, simply insert the value/text as-is.
-			opt.onRender ? div.appendChild(opt.onRender(item)) : div.innerText = item;
-			if (idx === cur) {
-				div.classList.add("autocomp-sel");
-			}
-
-			div.addEventListener("mousedown", (e) => {
-				e.preventDefault();
-				select(idx);
-				destroy();
+			// Invalidate queries and clear ARIA state.
+			box.addEventListener("beforetoggle", e => {
+				if (e.newState === "closed" && e.target === box) destroy();
 			});
+			box.showPopover({ source: el });
+
+			position();
+			window.addEventListener("scroll", position, true);
+			window.addEventListener("resize", position);
+			el.setAttribute("aria-controls", id);
+			el.ariaExpanded = true;
+		}
+
+		el.removeAttribute("aria-activedescendant");
+		box.replaceChildren();
+
+		items.forEach((item, idx) => {
+			const div = element({ className: "autocomp-item", id: `${id}-${idx}`, role: "option" });
+			highlight(div, idx === cur);
+			opt.onRender ? div.appendChild(opt.onRender(item)) : div.innerText = item;
+			div.addEventListener("mousedown", e => e.preventDefault());
+			div.addEventListener("click", () => select(idx));
 			box.appendChild(div);
 		});
-
-		if (cur >= 0 && cur < items.length) {
-			el.setAttribute("aria-activedescendant", box.children[cur].id);
-		}
+		if (cur >= 0) el.setAttribute("aria-activedescendant", box.children[cur].id);
 	}
 
-	function navigate(direction, e) {
-		e.preventDefault();
+	function position() {
+		const r = el.getBoundingClientRect(), below = window.innerHeight - r.bottom;
+		const above = below < 200 && r.top > below;
 
-		// Remove the previous item's highlight;
-		const prev = box.querySelector(`:nth-child(${cur + 1})`);
-		prev?.classList.remove("autocomp-sel");
-		prev?.setAttribute("aria-selected", "false");
+		Object.assign(box.style, {
+			width: `${Math.min(r.width, window.innerWidth)}px`,
+			left: `${Math.max(0, Math.min(r.left, window.innerWidth - r.width))}px`,
+			top: above ? "auto" : `${r.bottom}px`,
+			bottom: above ? `${window.innerHeight - r.top}px` : "auto",
+			maxHeight: `${Math.max(0, above ? r.top : below)}px`
+		});
+	}
 
-		// Increment the cursor and highlight the next item, cycled between [0, n].
+	function navigate(direction) {
+		highlight(box.children[cur], false);
+
+		// Wrap around.
 		cur = cur < 0 ? (direction > 0 ? 0 : items.length - 1) : (cur + direction + items.length) % items.length;
-		const next = box.querySelector(`:nth-child(${cur + 1})`);
-		next.classList.add("autocomp-sel");
-		next.setAttribute("aria-selected", "true");
+		const next = box.children[cur];
+		highlight(next, true);
 		el.setAttribute("aria-activedescendant", next.id);
+
+		next.scrollIntoView({ block: "nearest" });
 	}
 
 	function select(idx) {
-		if (!opt.onSelect || idx < 0 || idx >= items.length) {
-			return;
+		if (idx >= 0 && idx < items.length) {
+			el.value = val = opt.onSelect?.(items[idx], items) ?? items[idx];
 		}
-
-		val = opt.onSelect(items[idx], items);
-		el.value = val || items[idx];
+		destroy();
 	}
 
 	function destroy() {
 		clearTimeout(req);
 		version++;
 
-		el.setAttribute("aria-expanded", "false");
+		window.removeEventListener("scroll", position, true);
+		window.removeEventListener("resize", position);
+
+		el.ariaExpanded = false;
 		["aria-controls", "aria-activedescendant"].forEach(name => el.removeAttribute(name));
 		items = [];
-		cur = opt.autoSelect ? 0 : -1;
-		if (box) {
-			box.remove();
-			box = null;
-		}
+		const old = box;
+		box = null;
+		old?.remove();
 	}
 }
 
